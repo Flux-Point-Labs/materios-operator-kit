@@ -83,7 +83,7 @@ def test_a_daemon_whose_node_turns_out_to_serve_another_chain_stops_polling(tmp_
     def verify():
         checks.append(None)
         if len(checks) > 1:
-            raise cert_daemon.WrongChain("MATERIOS_NETWORK=mainnet runs on another chain")
+            raise cert_daemon.WrongChain("mainnet", "0x" + "04" * 32, "0x" + "0e" * 32)
 
     daemon.verify_chain_genesis_or_wipe = verify
     with pytest.raises(cert_daemon.WrongChain):

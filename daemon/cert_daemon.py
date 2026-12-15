@@ -8,7 +8,7 @@ from typing import Optional
 
 from daemon.config import DaemonConfig
 from daemon.models import AttestationLevel, PendingReceipt
-from daemon.substrate_client import AttestUnsettled, BackupSignerTooEarly, SubstrateClient, should_defer
+from daemon.substrate_client import AttestUnsettled, BackupSignerTooEarly, SubstrateClient, WrongChain, should_defer
 from daemon.locator_registry import LocatorRegistry
 from daemon.blob_verifier import BlobVerifier
 from daemon.cert_builder import scale_cert_encode
@@ -105,10 +105,6 @@ MAX_DEFERRED_RECEIPTS: int = 256
 
 class ChunksUnfetched(Exception):
     """A receipt that verified in an earlier run did not fetch whole in this one."""
-
-
-class WrongChain(RuntimeError):
-    """The node serves another chain than the network profile's: the daemon stops."""
 
 
 def _is_pruned_state_error(exc) -> bool:
@@ -326,10 +322,7 @@ class CertDaemon:
                     return
         pinned = self.config.profile.genesis
         if pinned and live.lower() != pinned:
-            raise WrongChain(
-                f"MATERIOS_NETWORK={self.config.network} runs on the chain with genesis {pinned} alone, and the "
-                f"node at MATERIOS_RPC_URL serves the chain with genesis {live}: point MATERIOS_RPC_URL at a "
-                f"{self.config.network} node")
+            raise WrongChain(self.config.network, pinned, live)
         stored = getattr(self, "_stored_chain_genesis", "") or ""
         if stored and stored != live:
             logger.warning(

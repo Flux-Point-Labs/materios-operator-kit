@@ -20,7 +20,8 @@ from substrateinterface import SubstrateInterface
 
 from daemon.cert_daemon import CertDaemon, WrongChain
 from daemon.config import DaemonConfig, NETWORKS
-from tests.fake_chain import dialling_client, including_client
+from daemon.substrate_client import SubstrateClient
+from tests.fake_chain import FakeChain, dialling_client, fake_endpoint, including_client
 
 SPEC_242_METADATA = Path(__file__).parent / "fixtures" / "custody" / "materios" / "metadata_spec242.hex.gz"
 
@@ -57,7 +58,7 @@ MAINNET_GENESIS = "0x045fc1e5e730b19f25bdc6371eb6cf0821609456d67243fb6a11442b1d5
 PREPROD_GENESIS = "0x0e46e33f639a56cc8780fd871d9a15e16d99af248526f907cb560cb40849f7bf"
 
 
-@pytest.mark.parametrize("uri", [None, "", "//Alice", "//Bob//stash",
+@pytest.mark.parametrize("uri", [None, "", "//Alice", "//Bob//stash", "/Alice", " /0",
                                  "bottom drive obey lake curtain smoke basket hold race lonely fit walk",
                                  "bottom drive obey lake curtain smoke basket hold race lonely fit walk//Alice"])
 def test_mainnet_refuses_a_missing_or_development_signer(monkeypatch, uri):
@@ -69,6 +70,71 @@ def test_mainnet_refuses_a_missing_or_development_signer(monkeypatch, uri):
     with pytest.raises(ValueError, match="SIGNER_URI") as refused:
         DaemonConfig.from_env()
     assert "obey" not in str(refused.value)
+
+
+def _chain_client(network, ledger):
+    endpoint = fake_endpoint(ledger)
+    client = SubstrateClient(DaemonConfig(network=network, rpc_url="ws://test-rpc:9944"))
+    client._create_substrate_interface = endpoint
+    client._backoff_sleep = lambda _seconds: None
+    client._reconnect_max_attempts = 2
+    return client, endpoint
+
+
+def _node_switches_chain(ledger, endpoint, genesis):
+    ledger.genesis = genesis
+    for si in endpoint.opened:
+        si.failure = BrokenPipeError(32, "Broken pipe")
+
+
+def test_a_mainnet_client_refuses_a_node_of_another_chain_from_its_first_dial():
+    ledger = FakeChain()
+    ledger.genesis = PREPROD_GENESIS
+    client, endpoint = _chain_client("mainnet", ledger)
+    with pytest.raises(WrongChain, match=f"MATERIOS_NETWORK=mainnet.*{PREPROD_GENESIS}"):
+        client.connect()
+    assert endpoint.opened and all(si.closed for si in endpoint.opened)
+
+
+@pytest.mark.parametrize("call", ["get_genesis_hash", "get_finalized_head_number"])
+def test_a_mainnet_client_whose_node_comes_back_on_another_chain_stops_every_call(call):
+    ledger = FakeChain()
+    ledger.genesis = MAINNET_GENESIS
+    client, endpoint = _chain_client("mainnet", ledger)
+    assert client.connect()
+    assert client.get_genesis_hash() == MAINNET_GENESIS
+    _node_switches_chain(ledger, endpoint, PREPROD_GENESIS)
+    with pytest.raises(WrongChain):
+        getattr(client, call)()
+    dials = len(endpoint.opened)
+    for later in ("get_genesis_hash", "get_finalized_head_number"):
+        with pytest.raises(WrongChain):
+            getattr(client, later)()
+    assert len(endpoint.opened) == dials, "a client that found another chain dials no more"
+
+
+def test_a_mainnet_client_whose_write_redial_found_another_chain_reads_nothing_more_on_its_live_read_conn():
+    ledger = FakeChain()
+    ledger.genesis = MAINNET_GENESIS
+    client, endpoint = _chain_client("mainnet", ledger)
+    assert client.connect()
+    write, read = endpoint.opened
+    ledger.genesis = PREPROD_GENESIS
+    write.failure = BrokenPipeError(32, "Broken pipe")
+    with pytest.raises(WrongChain):
+        client.keepalive()
+    reads = len(read.calls)
+    with pytest.raises(WrongChain):
+        client.get_finalized_head_number()
+    assert len(read.calls) == reads
+
+
+def test_a_preprod_client_follows_its_node_onto_a_reset_chain():
+    ledger = FakeChain()
+    client, endpoint = _chain_client("preprod", ledger)
+    assert client.connect()
+    _node_switches_chain(ledger, endpoint, PREPROD_GENESIS)
+    assert client.get_genesis_hash() == PREPROD_GENESIS
 
 
 def test_preprod_keeps_its_development_default(monkeypatch):
@@ -121,7 +187,8 @@ def _hash(number: int) -> str:
 class Node:
     """A websocket onto a node running spec 242 whose best block is ``best`` and
     finalized block ``finalized``, under the RPC names substrate-interface 1.x
-    signs with. ``asked`` records the block numbers whose hashes were read."""
+    signs with, on mainnet's genesis. ``asked`` records the block numbers whose
+    hashes were read past the dial's genesis check."""
 
     connected = True
 
@@ -135,6 +202,8 @@ class Node:
     def answer(self, method: str, params: list):
         if method == "chain_getBlockHash":
             number = params[0] if params else self.best
+            if number == 0:
+                return MAINNET_GENESIS
             self.asked.append(number)
             return _hash(number)
         if method == "chain_getFinalizedHead":

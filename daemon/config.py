@@ -30,9 +30,10 @@ DEVELOPMENT_PHRASE = "bottom drive obey lake curtain smoke basket hold race lone
 
 
 def development_key(uri: str) -> bool:
-    """An unset URI, a bare derivation (//Alice), or anything over substrate's public development phrase."""
+    """An unset URI, a bare derivation (//Alice, or /Alice, which substrate-interface also puts over the public
+    development phrase), or anything over that phrase."""
     words = " ".join(uri.split()).lower()
-    return not words or words.startswith("//") or DEVELOPMENT_PHRASE in words
+    return not words or words.startswith("/") or DEVELOPMENT_PHRASE in words
 
 
 @dataclass

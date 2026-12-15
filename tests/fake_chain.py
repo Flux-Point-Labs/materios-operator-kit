@@ -121,6 +121,7 @@ class FakeChain:
         self.backup_signers: set[bytes] | None = None
         self.backup_delay = 0
         self.certified_in: dict[int, list[str]] = {}
+        self.genesis = GENESIS
 
     def add_receipt(self, receipt_id: str, block: int) -> None:
         self.attesters[receipt_id] = set()
@@ -291,7 +292,7 @@ class FakeSI:
 
     def get_block_hash(self, block_number):
         self._use("get_block_hash")
-        return f"0x{block_number:064x}"
+        return self.ledger.genesis if block_number == 0 else f"0x{block_number:064x}"
 
     def get_block_header(self, block_hash=None):
         self._use("get_block_header")
