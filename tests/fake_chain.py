@@ -89,6 +89,9 @@ class FakeWebSocket:
     def shutdown(self) -> None:
         self.connected = False
 
+    def settimeout(self, timeout) -> None:
+        self.timeout = timeout
+
     def close(self) -> None:
         raise AssertionError("a replaced socket was closed with a handshake its peer may never answer")
 

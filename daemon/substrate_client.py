@@ -716,14 +716,17 @@ class SubstrateClient:
         background reopen all dial here. Where the network profile pins a
         genesis, a node serving another chain is refused before anything is
         read from it, its socket dropped, and the client refuses every call
-        after: a node that comes back on another chain is never followed."""
+        after: a node that comes back on another chain is never followed.
+        The genesis read is held to the RPC budget, as the dial is."""
         if self._wrong_chain is not None:
             raise self._wrong_chain
         si = self._create_substrate_interface()
         pinned = self.config.profile.genesis
         if pinned:
             try:
+                si.websocket.settimeout(self._rpc_timeout_secs)
                 live = str(si.get_block_hash(0)).lower()
+                si.websocket.settimeout(None)
             except BaseException:
                 _drop_socket(si)
                 raise
@@ -747,10 +750,15 @@ class SubstrateClient:
         and answers nothing cannot hold the dialling thread. It is lifted once
         the node has answered, since a call's own budget bounds every read
         after that.
+
+        ``auto_reconnect`` is off: substrate-interface would otherwise redial
+        the URL inside this interface when a send finds its socket closed,
+        with no genesis read, where the client replaces a dead socket through
+        ``_open_interface``.
         """
         si = SubstrateInterface(
             url=self.config.rpc_url, config={"strict_scale_decode": False},
-            ws_options={"timeout": self._rpc_timeout_secs},
+            ws_options={"timeout": self._rpc_timeout_secs}, auto_reconnect=False,
         )
         si.websocket.settimeout(None)
         return si

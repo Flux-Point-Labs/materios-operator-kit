@@ -353,15 +353,20 @@ EVIDENCE_MUTANTS = [
     ('landing-kept-by-receipt', 'daemon/evidence_submitter.py', 'kept = self._unacked_landings.pop(row_id, None)\n            ext_hash = kept[1] if kept is not None and kept[0] == landed_as else None\n            if kept is not None and ext_hash is None:\n                logger.warning(\n                    f"evidence_submitter: row {row_id} now names receipt "\n                    f"{landed_as[0][:16]}… ({landed_as[1]}), not the row whose "\n                    f"landing was kept under its id; submitting it afresh"\n                )\n            if ext_hash is None:\n                ext_hash = await self.submit_one(row)\n            if ext_hash is not None:\n                acked = await self.mark_submitted(row_id, ext_hash)\n                if not acked:\n                    self._unacked_landings[row_id] = (landed_as, ext_hash)', 'kept = self._unacked_landings.pop(landed_as, None)\n            ext_hash = kept[1] if kept is not None and kept[0] == landed_as else None\n            if kept is not None and ext_hash is None:\n                logger.warning(\n                    f"evidence_submitter: row {row_id} now names receipt "\n                    f"{landed_as[0][:16]}… ({landed_as[1]}), not the row whose "\n                    f"landing was kept under its id; submitting it afresh"\n                )\n            if ext_hash is None:\n                ext_hash = await self.submit_one(row)\n            if ext_hash is not None:\n                acked = await self.mark_submitted(row_id, ext_hash)\n                if not acked:\n                    self._unacked_landings[landed_as] = (landed_as, ext_hash)'),
     ('landing-popped-for-any-row', 'daemon/evidence_submitter.py', 'kept = self._unacked_landings.pop(row_id, None)', 'kept = self._unacked_landings.pop(next(iter(self._unacked_landings), row_id), None)'),
 ]
-MAINNET_TESTS = ['tests/test_network_profile.py', 'tests/test_custody_mainnet.py', 'tests/test_poll_loop_reconnect.py']
+MAINNET_TESTS = ['tests/test_network_profile.py', 'tests/test_custody_mainnet.py', 'tests/test_poll_loop_reconnect.py',
+                 'tests/test_main_exit.py']
 MAINNET_MUTANTS = [
     ('mainnet-bonds', 'daemon/cert_daemon.py', 'if self.config.profile.bonds:', 'if True:'),
     ('mainnet-follows-any-chain', 'daemon/cert_daemon.py', '        if pinned and live.lower() != pinned:\n', '        if False:\n'),
-    ('wrong-chain-retried-by-the-poll-loop', 'daemon/cert_daemon.py', '            except WrongChain:\n                raise\n', ''),
+    ('wrong-chain-retried-by-the-poll-loop', 'daemon/cert_daemon.py', '            except WrongChain:\n                raise\n            except Exception as e:\n                logger.error(', '            except Exception as e:\n                logger.error('),
     ('mainnet-takes-development-keys', 'daemon/config.py', 'if not NETWORKS[network].development_keys and development_key(signer_uri):', 'if False:'),
     ('development-phrase-taken', 'daemon/config.py', ' or DEVELOPMENT_PHRASE in words', ''),
     ('bare-derivation-taken', 'daemon/config.py', ' or words.startswith("/")', ''),
     ('reconnect-follows-another-chain', 'daemon/substrate_client.py', '            if live != pinned:\n', '            if False:\n'),
+    ('startup-check-retries-wrong-chain', 'daemon/cert_daemon.py', '                break\n            except WrongChain:\n                raise\n', '                break\n'),
+    ('wrong-chain-exits-cleanly', 'daemon/main.py', '        raise SystemExit(1) from None\n', ''),
+    ('wrong-chain-unannounced', 'daemon/main.py', '        loop.run_until_complete(daemon.send_discord(f"Stopped: {e}", "critical"))\n', ''),
+    ('clean-exit-claimed-after-a-failure', 'daemon/main.py', '        loop.close()\n    logger.info("Daemon exited cleanly")\n', '        loop.close()\n        logger.info("Daemon exited cleanly")\n'),
     ('wrong-chain-forgotten-between-calls', 'daemon/substrate_client.py', '        if self._wrong_chain is not None:\n            raise self._wrong_chain\n        for attempt in (1, 2):', '        for attempt in (1, 2):'),
     ('redial-swallows-wrong-chain', 'daemon/substrate_client.py', '                except WrongChain:\n                    raise\n                except Exception as e:  # noqa: BLE001', '                except Exception as e:  # noqa: BLE001'),
     ('unset-signer-taken', 'daemon/config.py', 'return not words or ', 'return '),
@@ -419,8 +424,11 @@ BLIND_MUTANTS = [
 ]
 SILENT_TESTS = ['tests/test_silent_node.py']
 SILENT_MUTANTS = [
-    ('dial-unbounded', 'daemon/substrate_client.py', '            ws_options={"timeout": self._rpc_timeout_secs},\n', ''),
-    ('dial-timeout-kept-on-the-socket', 'daemon/substrate_client.py', '        si.websocket.settimeout(None)\n', ''),
+    ('dial-unbounded', 'daemon/substrate_client.py', '            ws_options={"timeout": self._rpc_timeout_secs}, auto_reconnect=False,\n', '            auto_reconnect=False,\n'),
+    ('dial-timeout-kept-on-the-socket', 'daemon/substrate_client.py', '        si.websocket.settimeout(None)\n        return si\n', '        return si\n'),
+    ('genesis-read-unbounded', 'daemon/substrate_client.py', '                si.websocket.settimeout(self._rpc_timeout_secs)\n', ''),
+    ('genesis-read-timeout-kept-on-the-socket', 'daemon/substrate_client.py', '                si.websocket.settimeout(None)\n', ''),
+    ('library-redials-inside-the-interface', 'daemon/substrate_client.py', ' auto_reconnect=False,', ''),
     ('replaced-socket-closed-with-a-handshake', 'daemon/substrate_client.py', '                _drop_socket(old_si)\n', '                old_si.close()\n'),
     ('abandoned-call-never-woken', 'daemon/substrate_client.py', '    try:\n        websocket.abort()\n    finally:', '    try:\n        pass\n    finally:'),
 ]

@@ -18,6 +18,7 @@ import pytest
 from scalecodec.base import ScaleBytes
 from substrateinterface import SubstrateInterface
 
+from daemon import cert_daemon
 from daemon.cert_daemon import CertDaemon, WrongChain
 from daemon.config import DaemonConfig, NETWORKS
 from daemon.substrate_client import SubstrateClient
@@ -163,6 +164,20 @@ def test_mainnet_stops_on_a_node_of_another_chain_and_keeps_its_state(tmp_path, 
     assert daemon.last_processed_block == 41 and daemon.pending and daemon._notified_ids
 
 
+def test_a_client_that_already_found_another_chain_stops_the_startup_check_at_once(tmp_path, monkeypatch):
+    refused = WrongChain("mainnet", MAINNET_GENESIS, PREPROD_GENESIS)
+
+    def read():
+        raise refused
+    daemon = _genesis_daemon(tmp_path, "mainnet", None, stored=MAINNET_GENESIS)
+    daemon.client = SimpleNamespace(get_genesis_hash=read)
+    slept = []
+    monkeypatch.setattr(cert_daemon.time, "sleep", slept.append)
+    with pytest.raises(WrongChain):
+        daemon.verify_chain_genesis_or_wipe()
+    assert slept == []
+
+
 def test_mainnet_runs_on_its_own_genesis(tmp_path):
     daemon = _genesis_daemon(tmp_path, "mainnet", MAINNET_GENESIS, stored=MAINNET_GENESIS)
     daemon.verify_chain_genesis_or_wipe()
@@ -235,6 +250,9 @@ class Node:
 
     def recv(self):
         return self.frames.get(timeout=5)
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
 
     def close(self):
         self.connected = False

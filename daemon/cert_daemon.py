@@ -308,6 +308,8 @@ class CertDaemon:
             try:
                 live = self.client.get_genesis_hash()
                 break
+            except WrongChain:
+                raise
             except Exception as e:
                 if attempt < 5:
                     logger.info(
