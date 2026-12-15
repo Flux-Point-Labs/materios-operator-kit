@@ -12,12 +12,13 @@ import gzip
 import json
 import queue
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from scalecodec.base import ScaleBytes
 from substrateinterface import SubstrateInterface
 
-from daemon.cert_daemon import CertDaemon
+from daemon.cert_daemon import CertDaemon, WrongChain
 from daemon.config import DaemonConfig, NETWORKS
 from tests.fake_chain import dialling_client, including_client
 
@@ -33,6 +34,7 @@ def test_preprod_is_the_default_network(monkeypatch):
 
 def test_mainnet_neither_bonds_nor_signs_immortal(monkeypatch):
     monkeypatch.setenv("MATERIOS_NETWORK", "mainnet")
+    monkeypatch.setenv("SIGNER_URI", ATTESTOR_PHRASE)
     config = DaemonConfig.from_env()
     assert config.network == "mainnet"
     assert not config.profile.bonds and config.profile.mortal_period == 64
@@ -46,6 +48,67 @@ def test_an_unknown_network_is_refused(monkeypatch):
 
 def test_every_network_has_a_profile():
     assert set(NETWORKS) == {"preprod", "mainnet"}
+
+
+# --- the mainnet daemon's key and chain ----------------------------------------
+
+ATTESTOR_PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+MAINNET_GENESIS = "0x045fc1e5e730b19f25bdc6371eb6cf0821609456d67243fb6a11442b1d595836"
+PREPROD_GENESIS = "0x0e46e33f639a56cc8780fd871d9a15e16d99af248526f907cb560cb40849f7bf"
+
+
+@pytest.mark.parametrize("uri", [None, "", "//Alice", "//Bob//stash",
+                                 "bottom drive obey lake curtain smoke basket hold race lonely fit walk",
+                                 "bottom drive obey lake curtain smoke basket hold race lonely fit walk//Alice"])
+def test_mainnet_refuses_a_missing_or_development_signer(monkeypatch, uri):
+    monkeypatch.setenv("MATERIOS_NETWORK", "mainnet")
+    if uri is None:
+        monkeypatch.delenv("SIGNER_URI", raising=False)
+    else:
+        monkeypatch.setenv("SIGNER_URI", uri)
+    with pytest.raises(ValueError, match="SIGNER_URI") as refused:
+        DaemonConfig.from_env()
+    assert "obey" not in str(refused.value)
+
+
+def test_preprod_keeps_its_development_default(monkeypatch):
+    monkeypatch.delenv("MATERIOS_NETWORK", raising=False)
+    monkeypatch.delenv("SIGNER_URI", raising=False)
+    assert DaemonConfig.from_env().signer_uri == "//Alice"
+
+
+def _genesis_daemon(tmp_path, network, live, stored=""):
+    daemon = CertDaemon.__new__(CertDaemon)
+    daemon.config = DaemonConfig(network=network, data_dir=str(tmp_path))
+    daemon.client = SimpleNamespace(get_genesis_hash=lambda: live)
+    daemon._stored_chain_genesis = stored
+    daemon.last_processed_block = 41
+    daemon.pending = {"0x01": object()}
+    daemon._notified_ids = {"0x01": 1}
+    return daemon
+
+
+@pytest.mark.parametrize("live", [PREPROD_GENESIS, "0x" + "00" * 32])
+def test_mainnet_stops_on_a_node_of_another_chain_and_keeps_its_state(tmp_path, live):
+    daemon = _genesis_daemon(tmp_path, "mainnet", live, stored=MAINNET_GENESIS)
+    with pytest.raises(WrongChain, match=f"MATERIOS_NETWORK=mainnet.*{live}"):
+        daemon.verify_chain_genesis_or_wipe()
+    assert not hasattr(daemon, "_live_chain_genesis")
+    assert daemon.last_processed_block == 41 and daemon.pending and daemon._notified_ids
+
+
+def test_mainnet_runs_on_its_own_genesis(tmp_path):
+    daemon = _genesis_daemon(tmp_path, "mainnet", MAINNET_GENESIS, stored=MAINNET_GENESIS)
+    daemon.verify_chain_genesis_or_wipe()
+    assert daemon._live_chain_genesis == MAINNET_GENESIS
+    assert daemon.last_processed_block == 41
+
+
+def test_preprod_follows_a_reset_chain(tmp_path):
+    daemon = _genesis_daemon(tmp_path, "preprod", "0x" + "00" * 32, stored=PREPROD_GENESIS)
+    daemon.verify_chain_genesis_or_wipe()
+    assert daemon._live_chain_genesis == "0x" + "00" * 32
+    assert daemon.last_processed_block == 0 and not daemon.pending
 
 
 # --- signing ----------------------------------------------------------------

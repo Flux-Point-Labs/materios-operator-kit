@@ -107,6 +107,10 @@ class ChunksUnfetched(Exception):
     """A receipt that verified in an earlier run did not fetch whole in this one."""
 
 
+class WrongChain(RuntimeError):
+    """The node serves another chain than the network profile's: the daemon stops."""
+
+
 def _is_pruned_state_error(exc) -> bool:
     """Detect the substrate "state pruned" error in whatever form the client
     raises it. Checks both the RPC error code (4003) and the message string
@@ -293,6 +297,8 @@ class CertDaemon:
         on the network), wipe local state so we don't report stale
         `last_processed_block` values in heartbeats or re-process dead blocks.
         Safe to wipe — blobs+certs are hash-keyed and re-fetch on demand.
+        A network profile that pins a genesis (mainnet) never follows another
+        chain: a node serving one raises WrongChain, and the daemon stops.
 
         Retries the RPC a few times before giving up. If we return without a
         `_live_chain_genesis` attribute set, the caller should re-invoke this
@@ -318,6 +324,12 @@ class CertDaemon:
                         f"state check deferred until poll loop can confirm live genesis"
                     )
                     return
+        pinned = self.config.profile.genesis
+        if pinned and live.lower() != pinned:
+            raise WrongChain(
+                f"MATERIOS_NETWORK={self.config.network} runs on the chain with genesis {pinned} alone, and the "
+                f"node at MATERIOS_RPC_URL serves the chain with genesis {live}: point MATERIOS_RPC_URL at a "
+                f"{self.config.network} node")
         stored = getattr(self, "_stored_chain_genesis", "") or ""
         if stored and stored != live:
             logger.warning(
@@ -1210,6 +1222,8 @@ class CertDaemon:
                 )
                 connection_lost = False
 
+            except WrongChain:
+                raise
             except Exception as e:
                 logger.error(f"Poll loop error: {e}", exc_info=True)
                 # connect() reports a failed dial by returning False, not by raising.

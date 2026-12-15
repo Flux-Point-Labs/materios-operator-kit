@@ -11,12 +11,28 @@ class NetworkProfile:
     # Blocks a signed extrinsic stays valid for, the era substrate encodes for about
     # five minutes of 6 s blocks plus a finality lag; 0 signs it immortal.
     mortal_period: int
+    # The one chain the daemon serves, as chain_getBlockHash(0); a node of another
+    # chain stops it. Empty follows the node's chain, as preprod's resets need.
+    genesis: str
+    # Whether SIGNER_URI may be unset (then //Alice) or a development key.
+    development_keys: bool
 
 
 NETWORKS = {
-    "preprod": NetworkProfile(bonds=True, mortal_period=0),
-    "mainnet": NetworkProfile(bonds=False, mortal_period=64),
+    "preprod": NetworkProfile(bonds=True, mortal_period=0, genesis="", development_keys=True),
+    "mainnet": NetworkProfile(
+        bonds=False, mortal_period=64,
+        genesis="0x045fc1e5e730b19f25bdc6371eb6cf0821609456d67243fb6a11442b1d595836",
+        development_keys=False),
 }
+
+DEVELOPMENT_PHRASE = "bottom drive obey lake curtain smoke basket hold race lonely fit walk"
+
+
+def development_key(uri: str) -> bool:
+    """An unset URI, a bare derivation (//Alice), or anything over substrate's public development phrase."""
+    words = " ".join(uri.split()).lower()
+    return not words or words.startswith("//") or DEVELOPMENT_PHRASE in words
 
 
 @dataclass
@@ -93,13 +109,17 @@ class DaemonConfig:
         network = os.environ.get("MATERIOS_NETWORK", cls.network)
         if network not in NETWORKS:
             raise ValueError(f"MATERIOS_NETWORK={network!r} names no network; use one of {', '.join(NETWORKS)}")
+        signer_uri = os.environ.get("SIGNER_URI", cls.signer_uri)
+        if not NETWORKS[network].development_keys and development_key(signer_uri):
+            raise ValueError(f"MATERIOS_NETWORK={network} needs SIGNER_URI set to the attestor's own key; "
+                             "an unset or development key is refused")
         return cls(
             network=network,
             rpc_url=os.environ.get("MATERIOS_RPC_URL", cls.rpc_url),
             ogmios_url=os.environ.get("OGMIOS_URL", cls.ogmios_url),
             kupo_url=os.environ.get("KUPO_URL", cls.kupo_url),
             poll_interval=int(os.environ.get("POLL_INTERVAL", cls.poll_interval)),
-            signer_uri=os.environ.get("SIGNER_URI", cls.signer_uri),
+            signer_uri=signer_uri,
             chain_id=os.environ.get("CHAIN_ID", cls.chain_id),
             retention_days=int(os.environ.get("RETENTION_DAYS", cls.retention_days)),
             data_dir=os.environ.get("DATA_DIR", cls.data_dir),

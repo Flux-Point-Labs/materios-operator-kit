@@ -268,7 +268,7 @@ TRANSPORT_MUTANTS = [
     ('read-down-logged-at-every-reopen', 'daemon/substrate_client.py', 'if now - self._read_down_logged >= READ_DOWN_LOG_SECS:', 'if True:'),
     ('poll-loop-ignores-a-failed-reconnect', 'daemon/cert_daemon.py', 'health_server.update_metrics(substrate_connected=connected)', 'health_server.update_metrics(substrate_connected=True)'),
     ('connection-lost-sent-every-tick', 'daemon/cert_daemon.py', 'if not connected and not connection_lost:', 'if not connected:'),
-    ('connection-lost-sent-once-ever', 'daemon/cert_daemon.py', '                connection_lost = False\n\n            except Exception as e:', '\n            except Exception as e:'),
+    ('connection-lost-sent-once-ever', 'daemon/cert_daemon.py', '                connection_lost = False\n\n            except WrongChain:', '\n            except WrongChain:'),
     ('bond-without-the-lock', 'daemon/cert_daemon.py', '                async with self._chain_write_lock:\n                    success, tx_hash = await asyncio.to_thread(self.client.submit_bond, delta)\n', '                if True:\n                    success, tx_hash = await asyncio.to_thread(self.client.submit_bond, delta)\n'),
     ('guard-blind-to-unlocked-writes', 'tests/test_conn_routing.py', '(name := reached_write(node, writes)) and not under_lock(function, locked)]', '(name := reached_write(node, writes)) and False]'),
     ('guard-lock-not-inherited', 'tests/test_conn_routing.py', '        held |= more\n', '        break\n'),
@@ -353,9 +353,15 @@ EVIDENCE_MUTANTS = [
     ('landing-kept-by-receipt', 'daemon/evidence_submitter.py', 'kept = self._unacked_landings.pop(row_id, None)\n            ext_hash = kept[1] if kept is not None and kept[0] == landed_as else None\n            if kept is not None and ext_hash is None:\n                logger.warning(\n                    f"evidence_submitter: row {row_id} now names receipt "\n                    f"{landed_as[0][:16]}… ({landed_as[1]}), not the row whose "\n                    f"landing was kept under its id; submitting it afresh"\n                )\n            if ext_hash is None:\n                ext_hash = await self.submit_one(row)\n            if ext_hash is not None:\n                acked = await self.mark_submitted(row_id, ext_hash)\n                if not acked:\n                    self._unacked_landings[row_id] = (landed_as, ext_hash)', 'kept = self._unacked_landings.pop(landed_as, None)\n            ext_hash = kept[1] if kept is not None and kept[0] == landed_as else None\n            if kept is not None and ext_hash is None:\n                logger.warning(\n                    f"evidence_submitter: row {row_id} now names receipt "\n                    f"{landed_as[0][:16]}… ({landed_as[1]}), not the row whose "\n                    f"landing was kept under its id; submitting it afresh"\n                )\n            if ext_hash is None:\n                ext_hash = await self.submit_one(row)\n            if ext_hash is not None:\n                acked = await self.mark_submitted(row_id, ext_hash)\n                if not acked:\n                    self._unacked_landings[landed_as] = (landed_as, ext_hash)'),
     ('landing-popped-for-any-row', 'daemon/evidence_submitter.py', 'kept = self._unacked_landings.pop(row_id, None)', 'kept = self._unacked_landings.pop(next(iter(self._unacked_landings), row_id), None)'),
 ]
-MAINNET_TESTS = ['tests/test_network_profile.py', 'tests/test_custody_mainnet.py']
+MAINNET_TESTS = ['tests/test_network_profile.py', 'tests/test_custody_mainnet.py', 'tests/test_poll_loop_reconnect.py']
 MAINNET_MUTANTS = [
     ('mainnet-bonds', 'daemon/cert_daemon.py', 'if self.config.profile.bonds:', 'if True:'),
+    ('mainnet-follows-any-chain', 'daemon/cert_daemon.py', '        if pinned and live.lower() != pinned:\n', '        if False:\n'),
+    ('wrong-chain-retried-by-the-poll-loop', 'daemon/cert_daemon.py', '            except WrongChain:\n                raise\n', ''),
+    ('mainnet-takes-development-keys', 'daemon/config.py', 'if not NETWORKS[network].development_keys and development_key(signer_uri):', 'if False:'),
+    ('development-phrase-taken', 'daemon/config.py', ' or DEVELOPMENT_PHRASE in words', ''),
+    ('bare-derivation-taken', 'daemon/config.py', ' or words.startswith("//")', ''),
+    ('unset-signer-taken', 'daemon/config.py', 'return not words or ', 'return '),
     ('waiting-announced-every-check', 'daemon/cert_daemon.py', '            if not awaiting:\n', '            if True:\n'),
     ('mainnet-signs-immortal', 'daemon/substrate_client.py', '        if not period:\n', '        if True:\n'),
     ('era-always-from-finalized', 'daemon/substrate_client.py', 'born = finalized if current - finalized <= MAX_FINALITY_LAG else current', 'born = finalized'),
