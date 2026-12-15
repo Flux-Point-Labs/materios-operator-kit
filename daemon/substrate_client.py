@@ -64,6 +64,15 @@ class ChainIdRefused(Exception):
     """The Materios chain id a voucher digest would bind is unusable."""
 
 
+class WrongChain(RuntimeError):
+    """The node serves another chain than the network profile's: the daemon stops."""
+
+    def __init__(self, network: str, pinned: str, live: str):
+        super().__init__(
+            f"MATERIOS_NETWORK={network} runs on the chain with genesis {pinned} alone, and the node at "
+            f"MATERIOS_RPC_URL serves the chain with genesis {live}: point MATERIOS_RPC_URL at a {network} node")
+
+
 def select_slash_protocol(fingerprint: str, tag: Optional[bytes]) -> str:
     """The runtime's ``SlashSettlementTag`` names the protocol and the contract
     must be that protocol's pin; a runtime without the tag gets FRAU only on
@@ -662,6 +671,9 @@ class SubstrateClient:
         self._read_reopen: Optional[threading.Thread] = None
         # When the read conn was last logged as down, on the monotonic clock.
         self._read_down_logged = -math.inf
+        # Set once a dial found the node serving another chain than the profile
+        # pins; every later call raises it and nothing dials again.
+        self._wrong_chain: Optional[WrongChain] = None
         # Blocks this signer's attest must trail a receipt's submission while
         # the chain lists it as a backup signer; None until read from the chain.
         self._backup_delay: Optional[int] = None
@@ -685,17 +697,44 @@ class SubstrateClient:
         self._dialled = True
         for conn in (self._write, self._read):
             try:
-                conn.si = self._create_substrate_interface()
+                conn.si = self._open_interface()
                 logger.info(
                     f"Connected {conn.name} conn to {self.config.rpc_url}, "
                     f"chain: {conn.si.chain}"
                 )
+            except WrongChain:
+                raise
             except Exception as e:
                 logger.error(
                     f"Failed to connect {conn.name} conn to substrate: {e}"
                 )
                 conn.si = None
         return self._write.si is not None
+
+    def _open_interface(self) -> SubstrateInterface:
+        """A new connection for any conn: connect, a call's redial and the
+        background reopen all dial here. Where the network profile pins a
+        genesis, a node serving another chain is refused before anything is
+        read from it, its socket dropped, and the client refuses every call
+        after: a node that comes back on another chain is never followed.
+        The genesis read is held to the RPC budget, as the dial is."""
+        if self._wrong_chain is not None:
+            raise self._wrong_chain
+        si = self._create_substrate_interface()
+        pinned = self.config.profile.genesis
+        if pinned:
+            try:
+                si.websocket.settimeout(self._rpc_timeout_secs)
+                live = str(si.get_block_hash(0)).lower()
+                si.websocket.settimeout(None)
+            except BaseException:
+                _drop_socket(si)
+                raise
+            if live != pinned:
+                _drop_socket(si)
+                self._wrong_chain = WrongChain(self.config.network, pinned, live)
+                raise self._wrong_chain
+        return si
 
     def _create_substrate_interface(self) -> SubstrateInterface:
         """Single chokepoint for SubstrateInterface construction.
@@ -711,10 +750,15 @@ class SubstrateClient:
         and answers nothing cannot hold the dialling thread. It is lifted once
         the node has answered, since a call's own budget bounds every read
         after that.
+
+        ``auto_reconnect`` is off: substrate-interface would otherwise redial
+        the URL inside this interface when a send finds its socket closed,
+        with no genesis read, where the client replaces a dead socket through
+        ``_open_interface``.
         """
         si = SubstrateInterface(
             url=self.config.rpc_url, config={"strict_scale_decode": False},
-            ws_options={"timeout": self._rpc_timeout_secs},
+            ws_options={"timeout": self._rpc_timeout_secs}, auto_reconnect=False,
         )
         si.websocket.settimeout(None)
         return si
@@ -772,6 +816,8 @@ class SubstrateClient:
             self._read_reopen = None
         if not hasattr(self, "_read_down_logged"):
             self._read_down_logged = -math.inf
+        if not hasattr(self, "_wrong_chain"):
+            self._wrong_chain = None
         if not hasattr(self, "_backup_delay"):
             self._backup_delay = None
 
@@ -815,6 +861,8 @@ class SubstrateClient:
         on the replacement, as after a dead socket.
         """
         self._ensure_wrapper_state()
+        if self._wrong_chain is not None:
+            raise self._wrong_chain
         for attempt in (1, 2):
             live, si, lock = self._live_conn(conn, method_name)
             try:
@@ -1040,7 +1088,9 @@ class SubstrateClient:
                 if conn.si is not None:
                     return
                 try:
-                    new_si = self._create_substrate_interface()
+                    new_si = self._open_interface()
+                except WrongChain:
+                    raise
                 except Exception as e:  # noqa: BLE001
                     conn.consecutive_reconnect_failures += 1
                     try:

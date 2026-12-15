@@ -7,6 +7,7 @@ import os
 from daemon.config import DaemonConfig
 from daemon.cert_daemon import CertDaemon
 from daemon.health_server import start_health_server, set_notify_token
+from daemon.substrate_client import WrongChain
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,10 +54,14 @@ def main():
         loop.run_until_complete(daemon.run())
     except KeyboardInterrupt:
         daemon.stop()
+    except WrongChain as e:
+        logger.critical(f"Stopped: {e}")
+        loop.run_until_complete(daemon.send_discord(f"Stopped: {e}", "critical"))
+        raise SystemExit(1) from None
     finally:
         health_srv.shutdown()
         loop.close()
-        logger.info("Daemon exited cleanly")
+    logger.info("Daemon exited cleanly")
 
 
 if __name__ == "__main__":

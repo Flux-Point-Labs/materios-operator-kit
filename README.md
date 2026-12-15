@@ -138,6 +138,8 @@ or `mainnet`. Any other value stops the daemon at startup.
 |---|---|---|
 | Bond toward `BondRequirement` while outside the committee | yes | no: attestors are admitted with no bond, and accounts hold no MATRA |
 | Signed extrinsics | immortal | mortal for 64 blocks |
+| Chain | follows the node's chain; a reset wipes the daemon's state | Materios mainnet (genesis `0x045fc1e5…5836`) alone, checked on every connection it opens: a node of another chain stops the daemon with exit status 1 and a critical alert |
+| `SIGNER_URI` | `//Alice` when unset | required, and a development key (`//Alice`, the public development phrase) stops the daemon at startup |
 
 A mainnet extrinsic's era starts at the finalized head, or at the best block's
 parent once that is more than 5 blocks past it, as polkadot.js signs, so a

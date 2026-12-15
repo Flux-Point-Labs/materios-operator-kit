@@ -21,7 +21,7 @@ import pytest
 
 from daemon import custody_watch as cw
 from daemon.config import DaemonConfig
-from daemon.substrate_client import RPCTimeoutError, SubstrateClient
+from daemon.substrate_client import RPCTimeoutError, SubstrateClient, WrongChain
 from tests.loopback_node import Caller, LoopbackNode, unanswered_port
 from tests.test_custody_watch import FakeChain, config  # noqa: F401
 
@@ -30,6 +30,8 @@ BUDGET = 1.0
 # What a call may take past its budgets on a loaded host.
 SLACK = 3.0
 HEALTH = {"peers": 3, "isSyncing": False, "shouldHavePeers": True}
+MAINNET_GENESIS = "0x045fc1e5e730b19f25bdc6371eb6cf0821609456d67243fb6a11442b1d595836"
+PREPROD_GENESIS = "0x0e46e33f639a56cc8780fd871d9a15e16d99af248526f907cb560cb40849f7bf"
 
 
 @pytest.fixture
@@ -113,6 +115,49 @@ def test_a_dial_whose_first_read_is_never_answered_ends_within_the_budget(budget
     assert seconds < 2 * BUDGET + SLACK, "the write and the read dial each end at the RPC budget"
 
 
+def test_a_mainnet_dial_whose_genesis_read_is_never_answered_ends_within_the_budget(budget):
+    held = threading.Event()
+
+    def answer(method, params):
+        if (method, params) == ("chain_getBlockHash", [0]):
+            held.wait(30)
+            return MAINNET_GENESIS
+        return HEALTH
+    node = LoopbackNode(answer)
+    try:
+        client = SubstrateClient(DaemonConfig(network="mainnet", rpc_url=node.url))
+        connected, seconds = Caller()(client.connect)
+        assert connected is False
+        assert seconds < 2 * BUDGET + SLACK, "the write and the read dial each end at the RPC budget"
+    finally:
+        held.set()
+        node.close()
+
+
+def test_a_mainnet_socket_its_node_closes_after_a_timed_out_call_is_not_redialled_onto_another_chain(budget):
+    """substrate-interface would redial the URL inside the same interface when a send
+    finds the socket a FIN cleared, with no genesis read: the daemon replaces it."""
+    chain = {"genesis": MAINNET_GENESIS}
+    node = LoopbackNode(lambda method, params: chain["genesis"] if (method, params) == ("chain_getBlockHash", [0])
+                        else {"number": "0x32"} if method == "chain_getHeader" else HEALTH)
+    try:
+        client = SubstrateClient(DaemonConfig(network="mainnet", rpc_url=node.url))
+        client._backoff_sleep = lambda _seconds: None
+        client._reconnect_max_attempts = 2
+        assert client.connect()
+        assert client.get_genesis_hash() == MAINNET_GENESIS
+        node.silence()
+        with pytest.raises(RPCTimeoutError):
+            client.rpc("chain_getHeader", [])
+        chain["genesis"] = PREPROD_GENESIS
+        node.drop_sockets()
+        time.sleep(0.5)
+        with pytest.raises(WrongChain):
+            client.get_genesis_hash()
+    finally:
+        node.close()
+
+
 def test_a_dial_that_tcp_never_answers_ends_within_the_budget(budget):
     port, held = unanswered_port()
     client = SubstrateClient(DaemonConfig(rpc_url=f"ws://127.0.0.1:{port}"))
@@ -141,9 +186,15 @@ def test_the_cert_daemons_keepalive_replaces_a_silent_write_socket_without_waiti
     assert abandoned() == [], "the call abandoned on the silent socket was never woken"
 
 
-def test_a_dialled_socket_waits_as_long_as_a_call_does(budget, node):
+@pytest.mark.parametrize("network", ["preprod", "mainnet"])
+def test_a_dialled_socket_waits_as_long_as_a_call_does(budget, network):
     """The dial's timeout is lifted once the node has answered: a submit waits for
     its inclusion on the socket for as long as the call's own budget allows."""
-    client = SubstrateClient(DaemonConfig(rpc_url=node.url))
-    assert client.connect()
-    assert client._write.si.websocket.gettimeout() is None and client._read.si.websocket.gettimeout() is None
+    node = LoopbackNode(lambda method, params: MAINNET_GENESIS if (method, params) == ("chain_getBlockHash", [0])
+                        else HEALTH)
+    try:
+        client = SubstrateClient(DaemonConfig(network=network, rpc_url=node.url))
+        assert client.connect()
+        assert client._write.si.websocket.gettimeout() is None and client._read.si.websocket.gettimeout() is None
+    finally:
+        node.close()

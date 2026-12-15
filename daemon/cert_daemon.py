@@ -8,7 +8,7 @@ from typing import Optional
 
 from daemon.config import DaemonConfig
 from daemon.models import AttestationLevel, PendingReceipt
-from daemon.substrate_client import AttestUnsettled, BackupSignerTooEarly, SubstrateClient, should_defer
+from daemon.substrate_client import AttestUnsettled, BackupSignerTooEarly, SubstrateClient, WrongChain, should_defer
 from daemon.locator_registry import LocatorRegistry
 from daemon.blob_verifier import BlobVerifier
 from daemon.cert_builder import scale_cert_encode
@@ -293,6 +293,8 @@ class CertDaemon:
         on the network), wipe local state so we don't report stale
         `last_processed_block` values in heartbeats or re-process dead blocks.
         Safe to wipe — blobs+certs are hash-keyed and re-fetch on demand.
+        A network profile that pins a genesis (mainnet) never follows another
+        chain: a node serving one raises WrongChain, and the daemon stops.
 
         Retries the RPC a few times before giving up. If we return without a
         `_live_chain_genesis` attribute set, the caller should re-invoke this
@@ -306,6 +308,8 @@ class CertDaemon:
             try:
                 live = self.client.get_genesis_hash()
                 break
+            except WrongChain:
+                raise
             except Exception as e:
                 if attempt < 5:
                     logger.info(
@@ -318,6 +322,9 @@ class CertDaemon:
                         f"state check deferred until poll loop can confirm live genesis"
                     )
                     return
+        pinned = self.config.profile.genesis
+        if pinned and live.lower() != pinned:
+            raise WrongChain(self.config.network, pinned, live)
         stored = getattr(self, "_stored_chain_genesis", "") or ""
         if stored and stored != live:
             logger.warning(
@@ -1210,6 +1217,8 @@ class CertDaemon:
                 )
                 connection_lost = False
 
+            except WrongChain:
+                raise
             except Exception as e:
                 logger.error(f"Poll loop error: {e}", exc_info=True)
                 # connect() reports a failed dial by returning False, not by raising.

@@ -8,6 +8,8 @@ reconnect, and can never send its "Connection lost" critical.
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from daemon import cert_daemon
 from tests.fake_chain import FakeChain, attest_daemon, criticals, fake_endpoint, metric
 
@@ -71,3 +73,19 @@ def test_a_node_the_poll_loop_cannot_reach_is_reported_once_and_as_not_connected
     assert connected is False and len(lost) == 2, "the next outage is reported too"
     assert seen[10][0] is True
 
+
+
+def test_a_daemon_whose_node_turns_out_to_serve_another_chain_stops_polling(tmp_path, monkeypatch):
+    daemon, _endpoint = _running_daemon(tmp_path, monkeypatch, lambda n: n < 5)
+    del daemon._live_chain_genesis
+    checks = []
+
+    def verify():
+        checks.append(None)
+        if len(checks) > 1:
+            raise cert_daemon.WrongChain("mainnet", "0x" + "04" * 32, "0x" + "0e" * 32)
+
+    daemon.verify_chain_genesis_or_wipe = verify
+    with pytest.raises(cert_daemon.WrongChain):
+        asyncio.run(daemon.run())
+    assert len(checks) == 2, "the startup check deferred and the first tick's check stopped the daemon"
